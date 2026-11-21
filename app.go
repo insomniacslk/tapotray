@@ -83,6 +83,8 @@ type MenuSlot struct {
 	item *systray.MenuItem
 	mu   sync.Mutex
 	di   *DeviceItem
+	// warn is whether the item currently shows the warning icon.
+	warn bool
 }
 
 // slotPool is a menu section: a disabled header item followed by a fixed
@@ -129,6 +131,7 @@ func (p *slotPool) assign(di *DeviceItem) bool {
 		s.item.SetTitle(di.title)
 		s.item.SetTooltip(fmt.Sprintf("Toggle the Tapo %s at %s", di.kind, di.addr))
 		s.item.Uncheck()
+		di.paintWarning(s.item)
 		s.item.Show()
 		s.mu.Unlock()
 		return true
@@ -155,6 +158,9 @@ type DeviceItem struct {
 	// title is the text of the device's menu item, kept so that the item can
 	// be redrawn when the device moves to another slot.
 	title string
+	// warn is set when the last attempt to talk to the device failed, and
+	// shows a warning icon on its menu item.
+	warn bool
 	// energySupport is nil until it is known whether the device supports
 	// power monitoring.
 	energySupport *bool
@@ -308,6 +314,7 @@ func (d *DeviceItem) refreshEnergyLocked(cfg *Config) string {
 			d.energy, d.usage = nil, nil
 		} else {
 			logrus.Errorf("Failed to get power consumption of plug %q (%s): %v", d.label(), d.addr, err)
+			d.warn = true
 		}
 		return ""
 	}
@@ -325,7 +332,9 @@ func (d *DeviceItem) refreshLocked(cfg *Config) {
 	if time.Now().Before(d.blockedUntil) {
 		d.withItem(func(item *systray.MenuItem) {
 			d.title = fmt.Sprintf("%s (locked out)", d.label())
+			d.warn = true
 			item.SetTitle(d.title)
+			d.paintWarning(item)
 			item.SetTooltip(fmt.Sprintf(
 				"The device refused local access (HTTP 403); retrying after %s. Power-cycle it to clear the block, then click to retry",
 				d.blockedUntil.Format("15:04"),
@@ -347,12 +356,15 @@ func (d *DeviceItem) refreshLocked(cfg *Config) {
 		}
 		d.withItem(func(item *systray.MenuItem) {
 			d.title = fmt.Sprintf("%s (%s)", d.label(), suffix)
+			d.warn = true
 			item.SetTitle(d.title)
+			d.paintWarning(item)
 		})
 		requestWindowUpdate()
 		return
 	}
 	d.info = info
+	d.warn = false
 	if d.name == "" && info.DecodedNickname != "" {
 		d.name = info.DecodedNickname
 	}
@@ -365,6 +377,7 @@ func (d *DeviceItem) refreshLocked(cfg *Config) {
 	d.withItem(func(item *systray.MenuItem) {
 		d.title = d.label() + suffix
 		item.SetTitle(d.title)
+		d.paintWarning(item)
 		item.SetTooltip(fmt.Sprintf("Toggle the Tapo %s at %s", d.kind, d.addr))
 		if info.DeviceON {
 			item.Check()
@@ -397,6 +410,12 @@ func (d *DeviceItem) toggle(cfg *Config) {
 		logrus.Errorf("Failed to turn %s %s %q (%s): %v", onOff(turnOn), d.kind, d.label(), d.addr, err)
 	}
 	d.refreshLocked(cfg)
+	if err != nil {
+		// the refresh just reached the device, but the toggle did not work
+		d.warn = true
+		d.withItem(d.paintWarning)
+		requestWindowUpdate()
+	}
 }
 
 func onOff(on bool) string {
@@ -482,6 +501,7 @@ func sortSlots(p *slotPool, kind deviceKind) {
 		k.di.slot = s
 		s.item.SetTitle(k.di.title)
 		s.item.SetTooltip(fmt.Sprintf("Toggle the Tapo %s at %s", k.di.kind, k.di.addr))
+		k.di.paintWarning(s.item)
 		if k.di.on {
 			s.item.Check()
 		} else {

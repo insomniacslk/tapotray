@@ -18,6 +18,10 @@ seconds; the "Refresh" button refreshes all the devices at once. The other
 devices, and all of them while the window is hidden, are refreshed at the
 configured interval. Closing the window only hides it.
 
+A device that could not be talked to (unreachable, locked out, or a failed
+toggle or power reading) gets a warning icon on its tray row and its window
+button, until the next successful refresh.
+
 Devices can be listed explicitly in the configuration file, or found via one
 of two methods, selectable with the checkboxes in the menu (mutually
 exclusive, and both can be disabled to only use the configured devices):

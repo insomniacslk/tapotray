@@ -141,6 +141,7 @@ type windowEntry struct {
 	di     *DeviceItem
 	label  string
 	on     bool
+	warn   bool
 	info   *tapo.DeviceInfo
 	energy *tapo.EnergyUsage
 	usage  *tapo.DeviceUsage
@@ -223,7 +224,7 @@ func drawWindow(cfg *Config) {
 	var plugs, bulbs []windowEntry
 	for _, di := range devices {
 		di.mu.Lock()
-		e := windowEntry{di: di, label: di.label(), on: di.on, info: di.info, energy: di.energy, usage: di.usage}
+		e := windowEntry{di: di, label: di.label(), on: di.on, warn: di.warn, info: di.info, energy: di.energy, usage: di.usage}
 		di.mu.Unlock()
 		if di.kind == kindBulb {
 			bulbs = append(bulbs, e)
@@ -274,6 +275,9 @@ func drawWindow(cfg *Config) {
 			toggle := widget.NewButton(e.label, func() { go e.di.toggle(cfg) })
 			if e.on {
 				toggle.Importance = widget.HighImportance
+			}
+			if e.warn {
+				toggle.Icon = theme.WarningIcon()
 			}
 			details := widget.NewButtonWithIcon("", theme.InfoIcon(), func() {
 				selectedMutex.Lock()
