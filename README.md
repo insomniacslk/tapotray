@@ -12,8 +12,11 @@ to toggle the device. Click the info icon next to a button to see the details
 of that device in the side panel, like `tapo info` shows them. Plugs that
 support power monitoring (e.g. P110/P115) also show their instant power
 consumption next to their name in the tray menu, and their energy usage (now,
-today, this month, in the last 7 and 30 days) in the side panel. Closing the
-window only hides it.
+today, this month, in the last 7 and 30 days) in the side panel. While the
+window is visible, the device shown in the side panel is refreshed every 2
+seconds; the "Refresh" button refreshes all the devices at once. The other
+devices, and all of them while the window is hidden, are refreshed at the
+configured interval. Closing the window only hides it.
 
 Devices can be listed explicitly in the configuration file, or found via one
 of two methods, selectable with the checkboxes in the menu (mutually

@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"fyne.io/fyne/v2"
@@ -16,7 +17,12 @@ import (
 	"github.com/insomniacslk/tapo"
 )
 
-const windowMaxHeight = 700
+const (
+	windowMaxHeight = 700
+	// liveInterval is how often the selected device is refreshed while the
+	// window is visible, so that its power consumption is shown in real time.
+	liveInterval = 2 * time.Second
+)
 
 var (
 	fyneApp *fyne.App
@@ -35,7 +41,12 @@ var (
 	// resized to fit its content only when it changes, so that a resize by
 	// the user is not undone by every state refresh. Only used by drawWindow.
 	shownShape string
-	split      *container.Split
+	// the split and its scroll containers are kept across redraws, so that
+	// the divider and the scroll positions stay where the user put them
+	split                    *container.Split
+	listScroll, detailScroll *container.Scroll
+
+	windowVisible atomic.Bool
 )
 
 // requestWindowUpdate asks for the device window to be redrawn. It never
@@ -54,22 +65,68 @@ func initWindow(cfg *Config) fyne.App {
 	fyneApp = &a
 	window = a.NewWindow("Tapo")
 	// closing the window only hides it: the tray app keeps running
-	window.SetCloseIntercept(window.Hide)
+	window.SetCloseIntercept(func() {
+		windowVisible.Store(false)
+		window.Hide()
+	})
 	window.SetContent(widget.NewLabel("Loading devices..."))
 	go func() {
 		for range windowUpdates {
 			drawWindow(cfg)
 		}
 	}()
+	go liveRefresh(cfg)
 	return a
 }
 
 // showWindow shows the device window, or brings it to the front if visible.
 func showWindow() {
+	windowVisible.Store(true)
+	requestLiveRefresh()
 	fyne.Do(func() {
 		window.Show()
 		window.RequestFocus()
 	})
+}
+
+// liveNow wakes up liveRefresh without waiting for the next tick.
+var liveNow = make(chan struct{}, 1)
+
+func requestLiveRefresh() {
+	select {
+	case liveNow <- struct{}{}:
+	default:
+	}
+}
+
+// liveRefresh refreshes the device whose details are shown, at a short
+// interval, for as long as the window is visible. The other devices are only
+// refreshed at the configured interval, to not flood them with requests.
+func liveRefresh(cfg *Config) {
+	ticker := time.NewTicker(liveInterval)
+	for {
+		select {
+		case <-ticker.C:
+		case <-liveNow:
+		}
+		if !windowVisible.Load() {
+			continue
+		}
+		selectedMutex.Lock()
+		addr := selectedAddr
+		selectedMutex.Unlock()
+		deviceItemsMutex.Lock()
+		var target *DeviceItem
+		for _, di := range deviceItems {
+			if di.addr == addr {
+				target = di
+			}
+		}
+		deviceItemsMutex.Unlock()
+		if target != nil {
+			target.refresh(cfg)
+		}
+	}
 }
 
 func quitWindow() {
@@ -196,8 +253,18 @@ func drawWindow(cfg *Config) {
 	if selected < 0 && len(ordered) > 0 {
 		selected = 0
 	}
+	if selected >= 0 {
+		// remember the default selection, so that it is also the one that
+		// is refreshed in real time
+		selectedMutex.Lock()
+		selectedAddr = ordered[selected].di.addr
+		selectedMutex.Unlock()
+	}
 
-	list := container.NewVBox()
+	refresh := widget.NewButtonWithIcon("Refresh", theme.ViewRefreshIcon(), func() {
+		go refreshAll(cfg)
+	})
+	list := container.NewVBox(refresh)
 	section := func(title string, entries []windowEntry) {
 		if len(entries) == 0 {
 			return
@@ -232,15 +299,14 @@ func drawWindow(cfg *Config) {
 	hasInfo := selected >= 0 && ordered[selected].info != nil
 
 	fyne.Do(func() {
-		// the split is kept across redraws, so that the divider stays where
-		// the user put it
 		if split == nil {
-			split = container.NewHSplit(widget.NewLabel(""), widget.NewLabel(""))
+			listScroll, detailScroll = container.NewVScroll(list), container.NewVScroll(panel)
+			split = container.NewHSplit(listScroll, detailScroll)
 			window.SetContent(split)
 		}
-		split.Leading = container.NewVScroll(list)
-		split.Trailing = container.NewVScroll(panel)
-		split.Refresh()
+		listScroll.Content, detailScroll.Content = list, panel
+		listScroll.Refresh()
+		detailScroll.Refresh()
 		if shape := fmt.Sprintf("%d/%t", len(devices), hasInfo); shape != shownShape {
 			// the scroll containers have no minimum height of their own, so
 			// the size has to come from the content
