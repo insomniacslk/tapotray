@@ -72,6 +72,12 @@ func initWindow(cfg *Config) fyne.App {
 	window.SetContent(widget.NewLabel("Loading devices..."))
 	go func() {
 		for range windowUpdates {
+			// Fyne frees the renderers of old widgets only when it paints a
+			// visible window, so redrawing a hidden one leaks memory.
+			// showWindow requests a redraw when the window is shown again.
+			if !windowVisible.Load() {
+				continue
+			}
 			drawWindow(cfg)
 		}
 	}()
@@ -82,6 +88,7 @@ func initWindow(cfg *Config) fyne.App {
 // showWindow shows the device window, or brings it to the front if visible.
 func showWindow() {
 	windowVisible.Store(true)
+	requestWindowUpdate()
 	requestLiveRefresh()
 	fyne.Do(func() {
 		window.Show()
